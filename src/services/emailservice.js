@@ -1,19 +1,52 @@
-import { mailTransporter } from "../config/mail.js";
+import { Resend } from "resend";
 import dotenv from "dotenv";
 dotenv.config();
 
+// Sends email through Resend's HTTP API (port 443), which works on Render's free plan.
+// Required env vars: RESEND_API_KEY, OWNER_EMAIL, SITE_URL
+// Optional: FROM_EMAIL (an address on a domain you verified in Resend).
+// Without a verified domain, Resend only delivers to your own Resend account email.
+const resend = new Resend(process.env.RESEND_API_KEY);
+const FROM_EMAIL = process.env.FROM_EMAIL || "onboarding@resend.dev";
+const LOGO_URL = `${process.env.SITE_URL}/assets/Weblogo.png`;
+
+const withTimeout = (promise, ms = 15000) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Email request timed out")), ms)
+    ),
+  ]);
+
+const sendEmail = async ({ senderName, to, subject, html, replyTo }) => {
+  const { data, error } = await withTimeout(
+    resend.emails.send({
+      from: `${senderName} <${FROM_EMAIL}>`,
+      to,
+      subject,
+      html,
+      ...(replyTo ? { replyTo } : {}),
+    })
+  );
+
+  // Resend returns errors instead of throwing, so throw them ourselves
+  if (error) {
+    throw new Error(`Resend error: ${error.message || JSON.stringify(error)}`);
+  }
+
+  return data;
+};
 
 export const sendAutoReply = async (to, data) => {
-  return mailTransporter.sendMail({
-    from: `"Support" <${process.env.GMAIL_USER}>`,
+  return sendEmail({
+    senderName: "Support",
     to,
     subject: "Thank you for contacting us",
     html: `
       <div style="font-family: Arial, sans-serif; padding: 20px; background: #f4f4f4;">
         <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; overflow: hidden;">
 
-          <!-- IMAGE / LOGO -->
-          <img src="http://localhost:3000/assets/Weblogo.png"
+          <img src="${LOGO_URL}"
                alt="Company Banner"
                style="width: 100%; max-height: 200px; object-fit: cover;">
 
@@ -43,18 +76,17 @@ export const sendAutoReply = async (to, data) => {
   });
 };
 
-
 export const forwardToOwner = async (data) => {
-  return mailTransporter.sendMail({
-    from: `"Form Bot" <${process.env.GMAIL_USER}>`,
+  return sendEmail({
+    senderName: "Form Bot",
     to: process.env.OWNER_EMAIL,
+    replyTo: data.email,
     subject: `New Form Submission from ${data.name || "Unknown"}`,
     html: `
       <div style="font-family: Arial, sans-serif; padding: 20px; background: #f4f4f4;">
         <div style="max-width: 650px; margin: auto; background: white; border-radius: 8px; overflow: hidden;">
 
-          <!-- IMAGE / LOGO -->
-          <img src="http://localhost:3000/assets/Weblogo.png"
+          <img src="${LOGO_URL}"
               alt="Submission Banner"
               style="width: 100%; max-height: 180px; object-fit: cover;">
 
@@ -91,10 +123,9 @@ export const forwardToOwner = async (data) => {
   });
 };
 
-
 export const sendBookingAutoReply = async (to, data) => {
-  return mailTransporter.sendMail({
-    from: `"Support" <${process.env.GMAIL_USER}>`,
+  return sendEmail({
+    senderName: "Support",
     to,
     subject: "Your Booking Request is Received",
     html: `
@@ -107,14 +138,15 @@ export const sendBookingAutoReply = async (to, data) => {
 
       <p>We will confirm shortly.</p>
       <p>— Support Team</p>
-    `
+    `,
   });
 };
 
 export const forwardBookingToOwner = async (data) => {
-  return mailTransporter.sendMail({
-    from: `"Booking Bot" <${process.env.GMAIL_USER}>`,
+  return sendEmail({
+    senderName: "Booking Bot",
     to: process.env.OWNER_EMAIL,
+    replyTo: data.email,
     subject: `New Booking from ${data.name}`,
     html: `
       <h2>New Booking Request</h2>
@@ -127,6 +159,6 @@ export const forwardBookingToOwner = async (data) => {
 
       <p><strong>Message:</strong></p>
       <p>${data.message}</p>
-    `
+    `,
   });
 };
